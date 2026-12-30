@@ -180,6 +180,11 @@ static const char* const SQLITE_POLICY_FUNCTIONS[] = {
   // ADD COLUMN uses these to validate existing rows against the new column's constraints.
   "sqlite_check_type",
   "sqlite_fail",
+  // ADD CONSTRAINT, DROP CONSTRAINT and ALTER COLUMN SET/DROP NOT NULL rewrite the table's schema
+  // with these.
+  "sqlite_add_constraint",
+  "sqlite_drop_constraint",
+  "sqlite_find_constraint",
 };
 
 enum SqlitePolicyPragmaSignature {
