@@ -180,6 +180,94 @@ fn a_listing_deletes_records_long_expired() {
     });
 }
 
+/// Refuses a whole listing of an alarm folder, as a store does that pages
+/// through a big one slower than a listing's bound; serves `page`, with the
+/// most keys each asked for, until `fail_pages`.
+#[derive(Default)]
+struct BigFolders {
+    inner: crate::bucket::memory::Memory,
+    fail_pages: std::rc::Rc<Cell<bool>>,
+    maxes: std::rc::Rc<RefCell<Vec<usize>>>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl crate::bucket::Store for BigFolders {
+    async fn get(
+        &self,
+        key: &str,
+        to: Option<&std::path::Path>,
+    ) -> Result<Option<(Vec<u8>, Version)>> {
+        self.inner.get(key, to).await
+    }
+    async fn put(
+        &self,
+        key: &str,
+        body: crate::bucket::Payload,
+        guard: Option<Guard>,
+        metadata: &[(&str, String)],
+    ) -> Result<Option<Version>> {
+        self.inner.put(key, body, guard, metadata).await
+    }
+    async fn list(&self, prefix: &str) -> Result<Vec<crate::bucket::Entry>> {
+        if prefix.starts_with("alarms/") {
+            return Err(Error::Http(format!("LIST {prefix}: timed out (simulated)")));
+        }
+        self.inner.list(prefix).await
+    }
+    async fn page(
+        &self,
+        prefix: &str,
+        start_after: Option<&str>,
+        delimiter: Option<&str>,
+        max: usize,
+        token: Option<&str>,
+    ) -> Result<crate::bucket::Page> {
+        self.maxes.borrow_mut().push(max);
+        if self.fail_pages.get() {
+            return Err(Error::Http(format!("LIST {prefix}: 503 (simulated)")));
+        }
+        self.inner
+            .page(prefix, start_after, delimiter, max, token)
+            .await
+    }
+    async fn delete(&self, key: &str) -> Result<()> {
+        self.inner.delete(key).await
+    }
+}
+
+/// A long-dead node's alarm folder, however big, costs a listing one key,
+/// and a failed check keeps the record without failing the listing that
+/// the alarms rounds adopt from.
+#[test]
+fn a_listing_sweeps_by_one_key_of_alarms_and_survives_a_failed_sweep() {
+    block_on(async {
+        let store = BigFolders::default();
+        let (fail_pages, maxes) = (store.fail_pages.clone(), store.maxes.clone());
+        let bucket = Bucket::new(store, "");
+        let a = Registry::new(bucket.clone(), "a", "a:1", 10_000);
+        let b = Registry::new(bucket.clone(), "b", "b:1", 10_000);
+        let c = Registry::new(bucket.clone(), "c", "c:1", 10_000);
+        a.renew(0).await.unwrap();
+        b.renew(0).await.unwrap();
+        c.renew(115_000).await.unwrap();
+        for alarm in ["alarms/a/1", "alarms/a/2", "alarms/a/3"] {
+            bucket.put(alarm, Vec::new(), &[]).await.unwrap();
+        }
+        let live = |peers: Vec<NodeRecord>| peers.into_iter().map(|p| p.node).collect::<Vec<_>>();
+
+        fail_pages.set(true);
+        assert_eq!(live(c.peers(115_000).await.unwrap()), ["c"]);
+        assert!(c.recorded("a").await.unwrap());
+        assert!(c.recorded("b").await.unwrap());
+
+        fail_pages.set(false);
+        assert_eq!(live(c.peers(115_000).await.unwrap()), ["c"]);
+        assert!(c.recorded("a").await.unwrap());
+        assert!(!c.recorded("b").await.unwrap());
+        assert_eq!(*maxes.borrow(), [1; 4]);
+    });
+}
+
 #[test]
 fn a_deregistration_outlasts_a_renewal_of_ours_that_landed_first() {
     block_on(async {

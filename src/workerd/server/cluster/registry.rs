@@ -419,12 +419,26 @@ impl Registry {
         };
         let record: NodeRecord = serde_json::from_slice(&body)?;
         if record.expires_ms + DEAD_RECORD_TTLS * self.ttl_ms < now_ms
-            && self
-                .bucket
-                .list(&format!("alarms/{node}/"))
-                .await?
-                .is_empty()
+            && let Err(error) = self.sweep(node).await
         {
+            // Best-effort: the record stays for the next listing, and this
+            // one goes on, as the alarms rounds' adoption needs it to.
+            tracing::warn!("sweeping {node}'s long-expired record: {error}");
+        }
+        if record.expires_ms <= now_ms {
+            Ok(FetchedNode::Expired(record))
+        } else {
+            Ok(FetchedNode::Live(record))
+        }
+    }
+
+    /// Deletes `node`'s record if it has no alarms. One key answers whether
+    /// it has any: a long-dead node's folder may span many pages, and the
+    /// listing it runs in is bounded.
+    async fn sweep(&self, node: &str) -> Result<()> {
+        let folder = format!("alarms/{node}/");
+        let page = self.bucket.page(&folder, None, None, 1, None).await?;
+        if page.entries.is_empty() {
             // A fenced or crashed instance leaves its record, every restart
             // adds one, and every listing read them all: 40 after an
             // afternoon of fleet tests. One this long expired belongs to a
@@ -435,11 +449,7 @@ impl Registry {
             // (`http::Repeat::Delete`) deletes nothing written since.
             self.bucket.delete(&node_key(node)).await?;
         }
-        if record.expires_ms <= now_ms {
-            Ok(FetchedNode::Expired(record))
-        } else {
-            Ok(FetchedNode::Live(record))
-        }
+        Ok(())
     }
 
     /// A peer's record while its lease holds. Updates the cached peer table only if no newer
