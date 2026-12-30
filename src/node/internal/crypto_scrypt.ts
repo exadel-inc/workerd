@@ -39,7 +39,10 @@ import { kMaxLength } from 'node-internal:internal_buffer';
 
 import { getArrayBufferOrView } from 'node-internal:crypto_util';
 
-import { ERR_INVALID_ARG_VALUE } from 'node-internal:internal_errors';
+import {
+  ERR_CRYPTO_INVALID_SCRYPT_PARAMS,
+  ERR_INVALID_ARG_VALUE,
+} from 'node-internal:internal_errors';
 
 export interface ValidatedScryptOptions {
   password: ArrayLike;
@@ -145,6 +148,25 @@ function validateParameters(
   };
 }
 
+function getScrypt(
+  password: ArrayLike,
+  salt: ArrayLike,
+  N: number,
+  r: number,
+  p: number,
+  maxmem: number,
+  keylen: number
+): ArrayBuffer {
+  try {
+    return cryptoImpl.getScrypt(password, salt, N, r, p, maxmem, keylen);
+  } catch (err) {
+    // Workers-specific limits (e.g. cost) are reported as RangeErrors and kept
+    // as-is; a plain BoringSSL failure means the parameters are invalid.
+    if (err instanceof RangeError) throw err;
+    throw new ERR_CRYPTO_INVALID_SCRYPT_PARAMS();
+  }
+}
+
 type Callback = (err: Error | null, derivedKey?: Buffer) => void;
 type OptionsOrCallback = ScryptOptions | Callback;
 
@@ -175,7 +197,7 @@ export function scrypt(
 
   new Promise<ArrayBuffer>((res, rej) => {
     try {
-      res(cryptoImpl.getScrypt(password, salt, N, r, p, maxmem, keylen));
+      res(getScrypt(password, salt, N, r, p, maxmem, keylen));
     } catch (err) {
       rej(err as Error);
     }
@@ -206,7 +228,5 @@ export function scryptSync(
     options
   ));
 
-  return Buffer.from(
-    cryptoImpl.getScrypt(password, salt, N, r, p, maxmem, keylen)
-  );
+  return Buffer.from(getScrypt(password, salt, N, r, p, maxmem, keylen));
 }
