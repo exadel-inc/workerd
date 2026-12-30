@@ -128,6 +128,9 @@ const toobig = [
   { N: 2 ** 10, p: 1, r: 8, maxmem: 2 ** 20 },
 ];
 
+// maxmem: 0 falls back to the default (32 MiB), which is too small here.
+const zeroMaxmem = { N: 2 ** 15, p: 1, r: 8, maxmem: 0 };
+
 const badargs = [
   {
     args: [],
@@ -193,6 +196,12 @@ export const goodTests = {
   },
 };
 
+const invalidParams = {
+  code: 'ERR_CRYPTO_INVALID_SCRYPT_PARAMS',
+  name: 'RangeError',
+  message: /^Invalid scrypt params/,
+};
+
 export const badTests = {
   async test() {
     for (const options of bad) {
@@ -201,8 +210,8 @@ export const badTests = {
         if (err) reject(err);
       });
       scrypt('pass', 'salt', 1, options, fn);
-      await rejects(promise);
-      throws(() => scryptSync('pass', 'salt', 1, options));
+      await rejects(promise, invalidParams);
+      throws(() => scryptSync('pass', 'salt', 1, options), invalidParams);
     }
     throws(() => scryptSync('pass', 'salt', 1, { N: 1, cost: 1 }));
     throws(() => scryptSync('pass', 'salt', 1, { p: 1, parallelization: 1 }));
@@ -223,6 +232,25 @@ export const tooBigTests = {
 
       throws(() => scryptSync('pass', 'salt', 1, options));
     }
+  },
+};
+
+export const zeroMaxmemTest = {
+  async test() {
+    throws(() => scryptSync('pw', 'salt', 64, zeroMaxmem), invalidParams);
+    await rejects(
+      new Promise((resolve, reject) => {
+        scrypt('pw', 'salt', 64, zeroMaxmem, (err) =>
+          err ? reject(err) : resolve()
+        );
+      }),
+      invalidParams
+    );
+    const key = scryptSync('pw', 'salt', 64, {
+      ...zeroMaxmem,
+      maxmem: 33 << 20,
+    });
+    strictEqual(key.length, 64);
   },
 };
 

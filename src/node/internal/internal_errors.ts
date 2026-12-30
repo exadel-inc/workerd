@@ -248,6 +248,12 @@ export class ERR_CRYPTO_INCOMPATIBLE_KEY extends NodeError {
   }
 }
 
+export class ERR_CRYPTO_INVALID_SCRYPT_PARAMS extends NodeRangeError {
+  constructor() {
+    super('ERR_CRYPTO_INVALID_SCRYPT_PARAMS', 'Invalid scrypt params');
+  }
+}
+
 export class ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE extends NodeError {
   constructor(actual: string, expected: string) {
     super(
