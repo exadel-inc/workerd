@@ -265,6 +265,12 @@ class ActorSqlite final: public ActorSqliteBase, private kj::TaskSet::ErrorHandl
 
   void taskFailed(kj::Exception&& exception) override;
 
+  // Asks the alarm scheduler to run the stored alarm again. For when the application sets the
+  // alarm to the time of the alarm whose handler is running: the stored alarm doesn't change, so
+  // no commit schedules it, but the scheduler drops the alarm once that run finishes. Unless
+  // `allowUnconfirmed`, the output gate waits for the request.
+  void rescheduleRunningAlarm(bool allowUnconfirmed);
+
   // implements ActorSqliteBase
   kj::Maybe<ActorCommitter&> tryGetCommitter() override;
   kj::Maybe<kj::Date> getStoredAlarm() override;

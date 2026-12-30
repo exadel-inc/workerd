@@ -958,6 +958,31 @@ KJ_TEST("alarm deleter does not clear alarm when dropped with writes") {
   KJ_ASSERT(expectSync(test.getAlarm()) == twoMs);
 }
 
+KJ_TEST("setting alarm to the running alarm's time during handler schedules another run") {
+  ActorSqliteTest test;
+
+  // Initialize alarm state to 1ms.
+  test.setAlarm(oneMs);
+  test.pollAndExpectCalls({"scheduleRun(1ms)"})[0]->fulfill();
+  test.pollAndExpectCalls({"commit"})[0]->fulfill();
+  test.pollAndExpectCalls({});
+
+  {
+    auto armResult = test.actor.armAlarmHandler(oneMs, nullptr, testCurrentTime);
+    KJ_ASSERT(armResult.is<ActorSqlite::RunAlarmHandler>());
+
+    // The stored alarm doesn't change, but the scheduler drops its entry for 1ms once this run
+    // finishes, so it must be asked for another run.
+    test.setAlarm(oneMs);
+    KJ_ASSERT(expectSync(test.getAlarm()) == oneMs);
+    test.pollAndExpectCalls({"scheduleRun(1ms)"})[0]->fulfill();
+  }
+
+  // Not deleted when the handler finishes.
+  test.pollAndExpectCalls({});
+  KJ_ASSERT(expectSync(test.getAlarm()) == oneMs);
+}
+
 KJ_TEST("can cancel deferred alarm deletion during handler") {
   ActorSqliteTest test;
 
@@ -2046,6 +2071,34 @@ KJ_TEST("committing transaction leaves deferred alarm deletion in expected state
 
   // Alarm not deleted
   KJ_ASSERT(expectSync(test.getAlarm()) == oneMs);
+}
+
+KJ_TEST("committing transaction that sets the running alarm's time schedules another run") {
+  ActorSqliteTest test;
+
+  // Initialize alarm state to 2ms.
+  test.setAlarm(twoMs);
+  test.pollAndExpectCalls({"scheduleRun(2ms)"})[0]->fulfill();
+  test.pollAndExpectCalls({"commit"})[0]->fulfill();
+  test.pollAndExpectCalls({});
+
+  {
+    auto armResult = test.actor.armAlarmHandler(twoMs, nullptr, testCurrentTime);
+    KJ_ASSERT(armResult.is<ActorSqlite::RunAlarmHandler>());
+
+    auto txn = test.startTransaction();
+    test.setAlarm(twoMs);
+    test.pollAndExpectCalls({});
+    txn->commit();
+
+    KJ_ASSERT(expectSync(test.getAlarm()) == twoMs);
+    auto fulfillers = test.pollAndExpectCalls({"scheduleRun(2ms)", "commit"});
+    for (auto& f: fulfillers) f->fulfill();
+  }
+
+  // Not deleted when the handler finishes.
+  test.pollAndExpectCalls({});
+  KJ_ASSERT(expectSync(test.getAlarm()) == twoMs);
 }
 
 KJ_TEST("rolling back nested transaction leaves deferred alarm deletion in expected state") {
