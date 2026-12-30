@@ -2438,6 +2438,27 @@ KJ_TEST("SQLite Regulator blocks RENAME TO reserved name") {
   KJ_EXPECT(db.prepare(reg, "SELECT value FROM other_data").run().getBlob(0).size() == 4);
 }
 
+KJ_TEST("SQLite Regulator allows ALTER TABLE to add and drop constraints") {
+  auto dir = kj::newInMemoryDirectory(kj::nullClock());
+  SqliteDatabase::Vfs vfs(*dir);
+  SqliteDatabase db(vfs, kj::Path({"foo"}), kj::WriteMode::CREATE | kj::WriteMode::MODIFY);
+
+  auto& reg = DEFAULT_REGULATOR_FOR_TEST;
+
+  db.run({.regulator = reg}, "CREATE TABLE t (a TEXT, CONSTRAINT a_ck CHECK (a IN ('x', 'y')))");
+  db.run({.regulator = reg}, "ALTER TABLE t DROP CONSTRAINT a_ck");
+  db.run({.regulator = reg}, "ALTER TABLE t ADD CONSTRAINT a_ck2 CHECK (a IN ('x', 'y', 'z'))");
+  db.run({.regulator = reg}, "INSERT INTO t VALUES ('z')");
+  KJ_EXPECT_THROW_MESSAGE(
+      "CHECK constraint failed", db.run({.regulator = reg}, "INSERT INTO t VALUES ('w')"));
+
+  db.run({.regulator = reg}, "ALTER TABLE t ALTER COLUMN a SET NOT NULL");
+  KJ_EXPECT_THROW_MESSAGE(
+      "NOT NULL constraint failed", db.run({.regulator = reg}, "INSERT INTO t VALUES (NULL)"));
+  db.run({.regulator = reg}, "ALTER TABLE t ALTER COLUMN a DROP NOT NULL");
+  db.run({.regulator = reg}, "INSERT INTO t VALUES (NULL)");
+}
+
 KJ_TEST("SQLite restrict internal functions to nested parse") {
   auto dir = kj::newInMemoryDirectory(kj::nullClock());
   SqliteDatabase::Vfs vfs(*dir);
