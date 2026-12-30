@@ -15542,6 +15542,17 @@ export type D1SessionConstraint =
 export type D1SessionBookmark = string;
 export declare abstract class D1Database {
   prepare(query: string): D1PreparedStatement;
+  /**
+   * Runs the statements as one batch. Pass a tuple of row types to type each
+   * result by its position, e.g. `batch<[User, Count]>([userStmt, countStmt])`.
+   */
+  batch<T extends readonly [unknown, ...unknown[]] = never>(
+    statements: NoInfer<{
+      readonly [K in keyof T]: D1PreparedStatement;
+    }>,
+  ): Promise<{
+    -readonly [K in keyof T]: D1Result<T[K]>;
+  }>;
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]>;
   exec(query: string): Promise<D1ExecResult>;
   /**
@@ -15561,6 +15572,17 @@ export declare abstract class D1Database {
 }
 export declare abstract class D1DatabaseSession {
   prepare(query: string): D1PreparedStatement;
+  /**
+   * Runs the statements as one batch. Pass a tuple of row types to type each
+   * result by its position, e.g. `batch<[User, Count]>([userStmt, countStmt])`.
+   */
+  batch<T extends readonly [unknown, ...unknown[]] = never>(
+    statements: NoInfer<{
+      readonly [K in keyof T]: D1PreparedStatement;
+    }>,
+  ): Promise<{
+    -readonly [K in keyof T]: D1Result<T[K]>;
+  }>;
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]>;
   /**
    * @returns The latest session bookmark across all executed queries on the session.
