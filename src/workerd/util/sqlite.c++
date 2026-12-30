@@ -275,6 +275,13 @@ void clearRowsWrittenIfUndone(sqlite3_stmt* statement, int extendedCode) {
   }
 }
 
+// Our VFS returns these codes when one of its methods throws (see WRAP_METHOD), so on them the
+// captured exception is the reason for the failure. SQLite tolerates some VFS failures and goes on
+// to fail for an unrelated reason, so on other codes its own message is kept.
+bool isVfsErrorCode(int errorCode) {
+  return errorCode == SQLITE_IOERR || errorCode == SQLITE_CANTOPEN;
+}
+
 uint64_t getRowCount(sqlite3_stmt* statement, int op) {
   if (util::Autogate::isEnabled(util::AutogateKey::SQLITE_64BIT_ROW_COUNTS)) {
     return libsql_stmt_status64(statement, op);
@@ -324,7 +331,7 @@ uint64_t getRowCount(sqlite3_stmt* statement, int op) {
     KJ_ASSERT(_ec != SQLITE_MISUSE, "SQLite misused: " #code, ##__VA_ARGS__);                      \
     if (_ec != SQLITE_OK) {                                                                        \
       handleCriticalError(dbErrorMessage(_ec, db), sqliteCallScope.getException());                \
-      if (_ec == SQLITE_IOERR) sqliteCallScope.rethrowVfsError(getErrorContext());                 \
+      if (isVfsErrorCode(_ec)) sqliteCallScope.rethrowVfsError(getErrorContext());                 \
       SQLITE_REQUIRE(false, _ec, dbErrorMessage(_ec, db), ##__VA_ARGS__);                          \
     }                                                                                              \
   } while (false)
@@ -338,7 +345,7 @@ uint64_t getRowCount(sqlite3_stmt* statement, int op) {
   do {                                                                                             \
     KJ_ASSERT(error != SQLITE_MISUSE, "SQLite misused: " code, ##__VA_ARGS__);                     \
     handleCriticalError(dbErrorMessage(error, db), sqliteCallScope.getException());                \
-    if (error == SQLITE_IOERR) sqliteCallScope.rethrowVfsError(getErrorContext());                 \
+    if (isVfsErrorCode(error)) sqliteCallScope.rethrowVfsError(getErrorContext());                 \
     SQLITE_REQUIRE_WITH_TAG(                                                                       \
         error != SQLITE_BUSY, error, "NOSENTRY"_kj, dbErrorMessage(error, db), ##__VA_ARGS__);     \
     SQLITE_REQUIRE(error == SQLITE_OK, error, dbErrorMessage(error, db), ##__VA_ARGS__);           \
