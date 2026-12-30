@@ -760,6 +760,15 @@ export default <ExportedHandler<Env>>{
       expectTypeOf(s.asyncTargetMethod()).toMatchTypeOf<Promise<unknown>>();
       using t2 = await s.asyncTargetMethod();
       expectTypeOf(t2).toEqualTypeOf<RpcStub<TestCounter>>();
+
+      // Method call results can be disposed without awaiting them (including pipelining)
+      using p1 = s.targetMethod();
+      expectTypeOf(p1).toMatchTypeOf<Disposable>();
+      using p2 = p1.copy();
+      expectTypeOf(p2).toMatchTypeOf<Disposable>();
+      expectTypeOf(await p2.increment(1)).toEqualTypeOf<number>();
+      // Property results are not disposable
+      expectTypeOf(p1.value).not.toMatchTypeOf<Disposable>();
     }
 
     // Check methods accepting stubs
