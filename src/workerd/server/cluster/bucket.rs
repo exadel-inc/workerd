@@ -589,9 +589,11 @@ pub mod memory {
 
     use super::Entry;
     use super::Guard;
+    use super::Page;
     use super::Payload;
     use super::Store;
     use super::Version;
+    use super::unsupported;
     use crate::Error;
     use crate::Result;
 
@@ -626,6 +628,17 @@ pub mod memory {
         let mut entries = entries.borrow_mut();
         let i = entries.iter().position(matches)?;
         Some(entries.remove(i))
+    }
+
+    /// `key`'s entry in a listing.
+    fn entry((key, (body, version, modified_ms)): (&String, &Stored)) -> Entry {
+        Entry {
+            key: key.clone(),
+            size: body.len() as u64,
+            etag: crate::hex(&crate::md5(body)),
+            version: version.clone(),
+            modified_ms: *modified_ms,
+        }
     }
 
     impl Memory {
@@ -700,14 +713,38 @@ pub mod memory {
         async fn list(&self, prefix: &str) -> Result<Vec<Entry>> {
             let objects = self.objects.borrow();
             let listed = objects.iter().filter(|(key, _)| key.starts_with(prefix));
-            let listed = listed.map(|(key, (body, version, modified_ms))| Entry {
-                key: key.clone(),
-                size: body.len() as u64,
-                etag: crate::hex(&crate::md5(body)),
-                version: version.clone(),
-                modified_ms: *modified_ms,
-            });
-            Ok(listed.collect())
+            Ok(listed.map(entry).collect())
+        }
+
+        /// Without a delimiter, which it refuses: a page's token is its last
+        /// key.
+        async fn page(
+            &self,
+            prefix: &str,
+            start_after: Option<&str>,
+            delimiter: Option<&str>,
+            max: usize,
+            token: Option<&str>,
+        ) -> Result<Page> {
+            if delimiter.is_some() {
+                return Err(unsupported("LIST", prefix));
+            }
+            let after = token.or(start_after);
+            let objects = self.objects.borrow();
+            let mut listed = objects
+                .iter()
+                .filter(|(key, _)| {
+                    key.starts_with(prefix) && after.is_none_or(|a| key.as_str() > a)
+                })
+                .map(entry);
+            let entries: Vec<_> = listed.by_ref().take(max).collect();
+            let more = listed.next().is_some();
+            let token = entries.last().filter(|_| more).map(|e| e.key.clone());
+            Ok(Page {
+                entries,
+                token,
+                ..Page::default()
+            })
         }
 
         async fn delete(&self, key: &str) -> Result<()> {
