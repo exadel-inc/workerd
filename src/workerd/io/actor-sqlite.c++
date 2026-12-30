@@ -231,8 +231,13 @@ void ActorSqlite::ExplicitTxn::commitImpl() {
       p->someWriteConfirmed = true;
     }
   } else {
+    auto alarmBeforeCommit = actorSqlite.committer.getCommittedAlarm();
     actorSqlite.committer.recordCommittedAlarm(actorSqlite.metadata.getAlarm());
     if (alarmDirty) {
+      if (actorSqlite.haveDeferredDelete && actorSqlite.metadata.getAlarm() == alarmBeforeCommit) {
+        // The transaction set the alarm to the time of the alarm whose handler is running.
+        actorSqlite.rescheduleRunningAlarm(!someWriteConfirmed);
+      }
       actorSqlite.haveDeferredDelete = false;
     }
     if (actorSqlite.commitScheduledInExplicitTxn) {
@@ -595,6 +600,9 @@ kj::Maybe<kj::Promise<void>> ActorSqlite::setAlarm(
       KJ_LOG(WARNING, "NOSENTRY DEBUG_ALARM: setAlarm called", logDate(newAlarmTime),
           committer.getAlarmVersion());
     }
+  } else if (haveDeferredDelete && !currentTxn.is<ExplicitTxn*>()) {
+    // Set to the time of the alarm whose handler is running, which is still stored.
+    rescheduleRunningAlarm(options.allowUnconfirmed);
   }
 
   KJ_IF_SOME(exp, currentTxn.tryGet<ExplicitTxn*>()) {
@@ -749,6 +757,17 @@ void ActorSqlite::deleteFinishedAlarm(SpanParent span) {
     }
   }
   haveDeferredDelete = false;
+}
+
+void ActorSqlite::rescheduleRunningAlarm(bool allowUnconfirmed) {
+  auto scheduled = committer.rescheduleTrackedAlarm(metadata.getAlarm());
+  if (allowUnconfirmed) {
+    commitTasks.add(scheduled.catch_([this](kj::Exception&& e) {
+      return outputGate.lockWhile(kj::Promise<void>(kj::mv(e)), nullptr);
+    }));
+  } else {
+    commitTasks.add(outputGate.lockWhile(kj::mv(scheduled), currentCommitSpan.addRef()));
+  }
 }
 
 kj::Promise<void> ActorSqlite::deleteAbandonedAlarm() {
