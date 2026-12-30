@@ -1793,6 +1793,9 @@ class ErrorInjectableDirectory final: public kj::Directory, public kj::AtomicRef
 
   kj::Maybe<kj::Own<const kj::File>> tryOpenFile(
       kj::PathPtr path, kj::WriteMode mode) const override {
+    KJ_IF_SOME(e, error) {
+      kj::throwException(e.clone());
+    }
     auto& slot = getSlot(path);
 
     KJ_IF_SOME(file, slot) {
@@ -2304,6 +2307,24 @@ KJ_TEST("I/O exceptions pass through SQLite with the error context") {
     db.run({.regulator = SqliteDatabase::TRUSTED}, "INSERT INTO things(value) VALUES (789)");
   }));
   KJ_EXPECT(tunneled.getDescription() == "jsg.Error: test-vfs-error", tunneled);
+}
+
+KJ_TEST("File open exceptions pass through SQLite with the error context") {
+  auto dir = kj::atomicRefcounted<ErrorInjectableDirectory>();
+  SqliteDatabase::Vfs vfs(*dir);
+  SqliteDatabase db(vfs, kj::Path({"db"}), kj::WriteMode::CREATE | kj::WriteMode::MODIFY);
+  db.setErrorContext(kj::str("actorId = abc123"));
+  db.run("CREATE TABLE things (value INTEGER)");
+
+  // Opening the rollback journal fails, which SQLite reports as SQLITE_CANTOPEN.
+  dir->error = KJ_EXCEPTION(FAILED, "test-open-error");
+  auto exception = KJ_ASSERT_NONNULL(
+      kj::runCatchingExceptions([&]() { db.run("INSERT INTO things(value) VALUES (123)"); }));
+  KJ_EXPECT(exception.getDescription() == "test-open-error; actorId = abc123", exception);
+
+  // SQLite's own errors are unaffected.
+  dir->error = kj::none;
+  KJ_EXPECT_THROW_MESSAGE("no such table", db.run("SELECT * FROM missing"));
 }
 
 void testCriticalError(const char* expectedErrorMessage,
