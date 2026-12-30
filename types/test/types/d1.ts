@@ -2,9 +2,12 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { expectTypeOf } from 'expect-type';
+
 function expectType<T>(_value: T) {}
 
 type Row = { col1: string; col2: string };
+type Count = { n: number };
 
 export const handler: ExportedHandler<{ DB: D1Database }> = {
   async fetch(request, env) {
@@ -92,6 +95,25 @@ export const handler: ExportedHandler<{ DB: D1Database }> = {
       expectType<D1Result<Row>[]>(results);
       expectType<Row[]>(results[0].results);
     }
+    {
+      const results = await env.DB.batch([stmt.bind(1), stmt.bind(2)]);
+      expectTypeOf(results).toEqualTypeOf<D1Result[]>();
+    }
+    {
+      const results = await env.DB.batch<[Row, Count]>([
+        stmt.bind(1),
+        stmt.bind(2),
+      ]);
+      expectTypeOf(results).toEqualTypeOf<[D1Result<Row>, D1Result<Count>]>();
+      expectType<string>(results[0].results[0].col1);
+      expectType<number>(results[1].results[0].n);
+    }
+    {
+      // @ts-expect-error the tuple overload needs one statement per row type
+      const results: [D1Result<Row>, D1Result<Count>] = await env.DB.batch<
+        [Row, Count]
+      >([stmt.bind(1)]);
+    }
 
     // EXEC
     {
@@ -124,6 +146,15 @@ export const handler: ExportedHandler<{ DB: D1Database }> = {
         const results = await env.DB.batch<Row>([stmt.bind(1), stmt.bind(2)]);
         expectType<D1Result<Row>[]>(results);
         expectType<Row[]>(results[0].results);
+      }
+      {
+        const results = await session.batch<[Row, Count]>([
+          stmt.bind(1),
+          stmt.bind(2),
+        ]);
+        expectTypeOf(results).toEqualTypeOf<
+          [D1Result<Row>, D1Result<Count>]
+        >();
       }
     }
 
